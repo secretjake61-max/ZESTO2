@@ -1,6 +1,13 @@
 """
-ZESTO v6.1 — Ultimate Anti-Nuke & Server Restore Bot (discord.py 2.4+)
-FIX: Lahat ng slash commands ay may defer() agad + try/except
+ZESTO v6.2 — Ultimate Anti-Nuke & Server Restore Bot (discord.py 2.4+)
+FIXES:
+- Auto-clear ng lumang slash commands (para mawala ang lumang /zesto)
+- Instant guild sync sa lahat ng servers
+- defer() agad sa LAHAT ng slash commands (walang "Application did not respond")
+- try/except sa lahat ng commands (may error reply)
+- Auto-create ZESTO GUARDIAN role (top hierarchy, Admin)
+- Auto-create ZESTO VAULT category
+- Auto-snapshot bago mag-nuke, /restore ibabalik ang server
 """
 
 import os
@@ -474,15 +481,27 @@ async def handle_action(guild: discord.Guild, actor: Optional[discord.abc.User],
 
 @bot.event
 async def on_ready():
-    log.info("ZESTO v6.1 online as %s", bot.user)
+    log.info("ZESTO v6.2 online as %s", bot.user)
+
     for g in bot.guilds:
         await ensure_guardian(g)
         await ensure_vault(g)
+
+    # 1. CLEAR old slash commands (para mawala ang lumang /zesto)
+    for g in bot.guilds:
+        try:
+            bot.tree.clear_commands(guild=g)
+            await bot.tree.sync(guild=g)
+            log.info("Cleared old commands sa guild %s (%s)", g.id, g.name)
+        except Exception as e:
+            log.warning("Clear failed sa guild %s: %s", g.id, e)
+
+    # 2. SYNC new commands
     for g in bot.guilds:
         try:
             bot.tree.copy_global_to(guild=g)
             synced = await bot.tree.sync(guild=g)
-            log.info("Synced %d slash commands sa guild %s (%s)", len(synced), g.id, g.name)
+            log.info("Synced %d commands sa guild %s (%s)", len(synced), g.id, g.name)
         except Exception as e:
             log.warning("Sync failed sa guild %s: %s", g.id, e)
 
@@ -492,6 +511,8 @@ async def on_guild_join(guild):
     await ensure_guardian(guild)
     await ensure_vault(guild)
     try:
+        bot.tree.clear_commands(guild=guild)
+        await bot.tree.sync(guild=guild)
         bot.tree.copy_global_to(guild=guild)
         synced = await bot.tree.sync(guild=guild)
         log.info("Synced %d commands sa bagong guild %s", len(synced), guild.id)
@@ -827,7 +848,6 @@ async def fetch_audit(guild: discord.Guild, after: float):
         pass
 
 # ---------------------------------------------------------- SLASH COMMANDS ---
-# LAHAT may defer() agad + try/except para walang "Application did not respond"
 
 @bot.tree.command(name="setup", description="Setup ZESTO sa server")
 @app_commands.describe(channel="Channel para sa logs (default: current)")
@@ -857,7 +877,7 @@ async def status_cmd(interaction: discord.Interaction):
         guild = interaction.guild
         st = get_state(guild)
         cfg = st.cfg
-        embed = discord.Embed(title="🛡️ ZESTO v6.1 Status", color=0x3498DB)
+        embed = discord.Embed(title="🛡️ ZESTO v6.2 Status", color=0x3498DB)
         embed.add_field(name="Raid mode", value="ON 🔒" if cfg.raid_mode else "off", inline=True)
         embed.add_field(name="Freeze", value="ON ❄️" if cfg.freeze else "off", inline=True)
         embed.add_field(name="Panic", value="ON 🚨" if cfg.panic else "off", inline=True)
@@ -1063,7 +1083,7 @@ async def help_cmd(interaction: discord.Interaction):
     await interaction.response.defer()
     try:
         await interaction.followup.send(
-            "**ZESTO v6.1 Commands**\n"
+            "**ZESTO v6.2 Commands**\n"
             "`/setup` `/status` `/raid` `/freeze` `/panic` `/panic_off`\n"
             "`/autopunish` `/autosnapshot` `/backup` `/restore`\n"
             "`/undoall` `/suspects` `/vault` `/logs` `/nukeattempts`\n"
