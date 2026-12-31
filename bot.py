@@ -1,8 +1,6 @@
 """
-ZESTO v6.3 — FORCE CLEAN SLASH COMMANDS
-- Siguradong tinatanggal lahat ng lumang commands (global + guild)
-- Nag-sync ng bagong commands sa bawat guild
-- defer() agad sa lahat ng slash commands
+ZESTO v6.4 — Ultimate Anti-Nuke & Server Restore Bot (discord.py 2.4+)
+FULL SCRIPT — Force clear old commands + guild sync + defer sa lahat
 """
 
 import os
@@ -476,7 +474,7 @@ async def handle_action(guild: discord.Guild, actor: Optional[discord.abc.User],
 
 @bot.event
 async def on_ready():
-    log.info("ZESTO v6.3 online as %s", bot.user)
+    log.info("ZESTO v6.4 online as %s", bot.user)
 
     for g in bot.guilds:
         try:
@@ -485,7 +483,7 @@ async def on_ready():
         except Exception as e:
             log.warning("guardian/vault failed sa %s: %s", g.id, e)
 
-    # STEP 1: FORCE CLEAR global commands
+    # STEP 1: CLEAR global commands
     try:
         bot.tree.clear_commands(guild=None)
         await bot.tree.sync()
@@ -493,25 +491,25 @@ async def on_ready():
     except Exception as e:
         log.warning("Global clear failed: %s", e)
 
-    # STEP 2: FORCE CLEAR guild commands
+    # STEP 2: CLEAR guild commands
     for g in bot.guilds:
         try:
             bot.tree.clear_commands(guild=g)
             await bot.tree.sync(guild=g)
-            log.info("✅ CLEARED GUILD COMMANDS: %s (%s)", g.id, g.name)
+            log.info("✅ CLEARED GUILD: %s", g.id)
         except Exception as e:
-            log.warning("Guild clear failed sa %s: %s", g.id, e)
+            log.warning("Clear guild failed %s: %s", g.id, e)
 
-    # STEP 3: SYNC new commands sa bawat guild
+    # STEP 3: COPY + SYNC new commands
     for g in bot.guilds:
         try:
             bot.tree.copy_global_to(guild=g)
             synced = await bot.tree.sync(guild=g)
-            log.info("✅ SYNCED %d COMMANDS sa guild %s (%s)", len(synced), g.id, g.name)
+            log.info("✅ SYNCED %d COMMANDS sa %s (%s)", len(synced), g.id, g.name)
             for cmd in synced:
                 log.info("   -> /%s", cmd.name)
         except Exception as e:
-            log.warning("Sync failed sa %s: %s", g.id, e)
+            log.warning("Sync failed %s: %s", g.id, e)
 
 @bot.event
 async def on_guild_join(guild):
@@ -885,7 +883,7 @@ async def status_cmd(interaction: discord.Interaction):
         guild = interaction.guild
         st = get_state(guild)
         cfg = st.cfg
-        embed = discord.Embed(title="🛡️ ZESTO v6.3 Status", color=0x3498DB)
+        embed = discord.Embed(title="🛡️ ZESTO v6.4 Status", color=0x3498DB)
         embed.add_field(name="Raid mode", value="ON 🔒" if cfg.raid_mode else "off", inline=True)
         embed.add_field(name="Freeze", value="ON ❄️" if cfg.freeze else "off", inline=True)
         embed.add_field(name="Panic", value="ON 🚨" if cfg.panic else "off", inline=True)
@@ -1091,7 +1089,7 @@ async def help_cmd(interaction: discord.Interaction):
     await interaction.response.defer()
     try:
         await interaction.followup.send(
-            "**ZESTO v6.3 Commands**\n"
+            "**ZESTO v6.4 Commands**\n"
             "`/setup` `/status` `/raid` `/freeze` `/panic` `/panic_off`\n"
             "`/autopunish` `/autosnapshot` `/backup` `/restore`\n"
             "`/undoall` `/suspects` `/vault` `/logs` `/nukeattempts`\n"
