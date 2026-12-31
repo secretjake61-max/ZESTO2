@@ -1,13 +1,8 @@
 """
-ZESTO v6.2 — Ultimate Anti-Nuke & Server Restore Bot (discord.py 2.4+)
-FIXES:
-- Auto-clear ng lumang slash commands (para mawala ang lumang /zesto)
-- Instant guild sync sa lahat ng servers
-- defer() agad sa LAHAT ng slash commands (walang "Application did not respond")
-- try/except sa lahat ng commands (may error reply)
-- Auto-create ZESTO GUARDIAN role (top hierarchy, Admin)
-- Auto-create ZESTO VAULT category
-- Auto-snapshot bago mag-nuke, /restore ibabalik ang server
+ZESTO v6.3 — FORCE CLEAN SLASH COMMANDS
+- Siguradong tinatanggal lahat ng lumang commands (global + guild)
+- Nag-sync ng bagong commands sa bawat guild
+- defer() agad sa lahat ng slash commands
 """
 
 import os
@@ -481,29 +476,42 @@ async def handle_action(guild: discord.Guild, actor: Optional[discord.abc.User],
 
 @bot.event
 async def on_ready():
-    log.info("ZESTO v6.2 online as %s", bot.user)
+    log.info("ZESTO v6.3 online as %s", bot.user)
 
     for g in bot.guilds:
-        await ensure_guardian(g)
-        await ensure_vault(g)
+        try:
+            await ensure_guardian(g)
+            await ensure_vault(g)
+        except Exception as e:
+            log.warning("guardian/vault failed sa %s: %s", g.id, e)
 
-    # 1. CLEAR old slash commands (para mawala ang lumang /zesto)
+    # STEP 1: FORCE CLEAR global commands
+    try:
+        bot.tree.clear_commands(guild=None)
+        await bot.tree.sync()
+        log.info("✅ CLEARED GLOBAL COMMANDS")
+    except Exception as e:
+        log.warning("Global clear failed: %s", e)
+
+    # STEP 2: FORCE CLEAR guild commands
     for g in bot.guilds:
         try:
             bot.tree.clear_commands(guild=g)
             await bot.tree.sync(guild=g)
-            log.info("Cleared old commands sa guild %s (%s)", g.id, g.name)
+            log.info("✅ CLEARED GUILD COMMANDS: %s (%s)", g.id, g.name)
         except Exception as e:
-            log.warning("Clear failed sa guild %s: %s", g.id, e)
+            log.warning("Guild clear failed sa %s: %s", g.id, e)
 
-    # 2. SYNC new commands
+    # STEP 3: SYNC new commands sa bawat guild
     for g in bot.guilds:
         try:
             bot.tree.copy_global_to(guild=g)
             synced = await bot.tree.sync(guild=g)
-            log.info("Synced %d commands sa guild %s (%s)", len(synced), g.id, g.name)
+            log.info("✅ SYNCED %d COMMANDS sa guild %s (%s)", len(synced), g.id, g.name)
+            for cmd in synced:
+                log.info("   -> /%s", cmd.name)
         except Exception as e:
-            log.warning("Sync failed sa guild %s: %s", g.id, e)
+            log.warning("Sync failed sa %s: %s", g.id, e)
 
 @bot.event
 async def on_guild_join(guild):
@@ -515,7 +523,7 @@ async def on_guild_join(guild):
         await bot.tree.sync(guild=guild)
         bot.tree.copy_global_to(guild=guild)
         synced = await bot.tree.sync(guild=guild)
-        log.info("Synced %d commands sa bagong guild %s", len(synced), guild.id)
+        log.info("✅ SYNCED %d commands sa bagong guild %s", len(synced), guild.id)
     except Exception as e:
         log.warning("Sync failed sa bagong guild: %s", e)
 
@@ -877,7 +885,7 @@ async def status_cmd(interaction: discord.Interaction):
         guild = interaction.guild
         st = get_state(guild)
         cfg = st.cfg
-        embed = discord.Embed(title="🛡️ ZESTO v6.2 Status", color=0x3498DB)
+        embed = discord.Embed(title="🛡️ ZESTO v6.3 Status", color=0x3498DB)
         embed.add_field(name="Raid mode", value="ON 🔒" if cfg.raid_mode else "off", inline=True)
         embed.add_field(name="Freeze", value="ON ❄️" if cfg.freeze else "off", inline=True)
         embed.add_field(name="Panic", value="ON 🚨" if cfg.panic else "off", inline=True)
@@ -1083,7 +1091,7 @@ async def help_cmd(interaction: discord.Interaction):
     await interaction.response.defer()
     try:
         await interaction.followup.send(
-            "**ZESTO v6.2 Commands**\n"
+            "**ZESTO v6.3 Commands**\n"
             "`/setup` `/status` `/raid` `/freeze` `/panic` `/panic_off`\n"
             "`/autopunish` `/autosnapshot` `/backup` `/restore`\n"
             "`/undoall` `/suspects` `/vault` `/logs` `/nukeattempts`\n"
