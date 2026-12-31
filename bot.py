@@ -1,6 +1,6 @@
 """
 ZESTO v5 — Advanced Anti-Nuke Bot for Discord (discord.py 2.4+)
-SLASH COMMANDS VERSION
+SLASH COMMANDS VERSION + INSTANT GUILD SYNC
 """
 
 import os
@@ -442,7 +442,7 @@ async def handle_action(guild: discord.Guild, actor: Optional[discord.abc.User],
                 title="📸 AUTO-SNAPSHOT", color=0x9B59B6,
                 description=(f"Snapshot ng buong server bago ang nuke: "
                              f"{data['channels']} channels, {data['roles']} roles, "
-                             f"{data['emojis']} emojis. `/zesto restore` para ibalik."),
+                             f"{data['emojis']} emojis. `/zesto sub:restore` para ibalik."),
                 timestamp=discord.utils.utcnow()))
         except Exception as e:
             log.warning("auto snapshot failed: %s", e)
@@ -473,18 +473,27 @@ async def on_ready():
     for g in bot.guilds:
         await ensure_guardian(g)
         await ensure_vault(g)
-    # Sync slash commands (global)
-    try:
-        synced = await bot.tree.sync()
-        log.info("Slash commands synced: %d", len(synced))
-    except Exception as e:
-        log.warning("Slash sync failed: %s", e)
+
+    # INSTANT GUILD SYNC — lalabas agad ang /zesto sa bawat server
+    for g in bot.guilds:
+        try:
+            bot.tree.copy_global_to(guild=g)
+            synced = await bot.tree.sync(guild=g)
+            log.info("Synced %d slash commands sa guild %s (%s)", len(synced), g.id, g.name)
+        except Exception as e:
+            log.warning("Sync failed sa guild %s: %s", g.id, e)
 
 @bot.event
 async def on_guild_join(guild):
     get_state(guild)
     await ensure_guardian(guild)
     await ensure_vault(guild)
+    try:
+        bot.tree.copy_global_to(guild=guild)
+        synced = await bot.tree.sync(guild=guild)
+        log.info("Synced %d commands sa bagong guild %s", len(synced), guild.id)
+    except Exception as e:
+        log.warning("Sync failed sa bagong guild: %s", e)
 
 @bot.event
 async def on_guild_remove(guild):
@@ -817,9 +826,9 @@ async def fetch_audit(guild: discord.Guild, after: float):
 # ---------------------------------------------------------- SLASH COMMANDS ---
 
 @bot.tree.command(name="zesto", description="ZESTO main command")
-@app_commands.describe(sub="Subcommand: setup, status, raid, freeze, panic, etc.")
+@app_commands.describe(sub="Subcommand: setup, status, raid, freeze, panic, backup, restore, undoall, suspects, logs, nukeattempts, help")
 async def zesto_cmd(interaction: discord.Interaction, sub: str = "help"):
-    await handle_zesto(interaction, sub)
+    await handle_zesto(interaction, sub.lower())
 
 async def handle_zesto(interaction: discord.Interaction, sub: str):
     guild = interaction.guild
@@ -882,7 +891,7 @@ async def handle_zesto(interaction: discord.Interaction, sub: str):
                         title="♻️ PANIC UNDO", color=0x2ECC71,
                         description="\n".join(f"- {u}" for u in undone[:25]),
                         timestamp=discord.utils.utcnow()))
-        await interaction.followup.send("🚨 Panic done. `/zesto panic_off` para bubuksan.")
+        await interaction.followup.send("🚨 Panic done. `/zesto sub:panic_off` para bubuksan.")
 
     elif sub == "panic_off":
         cfg.panic = False
@@ -943,28 +952,28 @@ async def handle_zesto(interaction: discord.Interaction, sub: str):
     elif sub == "help":
         await interaction.response.send_message(
             "**ZESTO v5 Slash Commands**\n"
-            "`/zesto setup` — setup log channel + guardian + vault\n"
-            "`/zesto status` — status ng bot\n"
-            "`/zesto raid` — toggle raid mode\n"
-            "`/zesto freeze` — toggle freeze\n"
-            "`/zesto panic` — full lockdown + undo\n"
-            "`/zesto panic_off` — off panic\n"
-            "`/zesto autopunish` — toggle auto-punish\n"
-            "`/zesto autosnapshot` — toggle auto-snapshot\n"
-            "`/zesto backup` — backup server\n"
-            "`/zesto restore` — restore server\n"
-            "`/zesto undoall` — undo lahat suspects\n"
-            "`/zesto suspects` — list suspects\n"
-            "`/zesto vault` — vault category\n"
-            "`/zesto logs` — logs\n"
-            "`/zesto nukeattempts` — nuke attempts\n"
-            "`/zesto logtypes` — log types\n"
-            "`/zesto help` — ito"
+            "`/zesto sub:setup` — setup log channel + guardian + vault\n"
+            "`/zesto sub:status` — status ng bot\n"
+            "`/zesto sub:raid` — toggle raid mode\n"
+            "`/zesto sub:freeze` — toggle freeze\n"
+            "`/zesto sub:panic` — full lockdown + undo\n"
+            "`/zesto sub:panic_off` — off panic\n"
+            "`/zesto sub:autopunish` — toggle auto-punish\n"
+            "`/zesto sub:autosnapshot` — toggle auto-snapshot\n"
+            "`/zesto sub:backup` — backup server\n"
+            "`/zesto sub:restore` — restore server\n"
+            "`/zesto sub:undoall` — undo lahat suspects\n"
+            "`/zesto sub:suspects` — list suspects\n"
+            "`/zesto sub:vault` — vault category\n"
+            "`/zesto sub:logs` — logs\n"
+            "`/zesto sub:nukeattempts` — nuke attempts\n"
+            "`/zesto sub:logtypes` — log types\n"
+            "`/zesto sub:help` — ito"
         )
     else:
-        await interaction.response.send_message("Unknown subcommand. `/zesto help`", ephemeral=True)
+        await interaction.response.send_message("Unknown subcommand. `/zesto sub:help`", ephemeral=True)
 
-# Individual slash commands para sa mas madaling gamit
+# Individual slash commands
 
 @bot.tree.command(name="zesto-setup", description="Setup ZESTO sa server")
 async def zesto_setup(interaction: discord.Interaction):
