@@ -1,14 +1,6 @@
 """
-ZESTO v6 — Ultimate Anti-Nuke & Server Restore Bot (discord.py 2.4+)
-Features:
-- Auto-create ZESTO GUARDIAN role (top hierarchy, Admin)
-- Auto snapshot bago mag-nuke, /restore ibabalik lahat
-- Anti-nuke: channel/role/webhook/ban/kick/timeout/emoji/sticker/invite/thread/guild
-- Self-defense: bot ban → unban + quarantine, guardian delete → recreate
-- Anti-spam, anti-mention, anti-edit, raid detection
-- Journal + Undo + Evidence
-- Slash commands + instant guild sync
-- Persistent config at backup
+ZESTO v6.1 — Ultimate Anti-Nuke & Server Restore Bot (discord.py 2.4+)
+FIX: Lahat ng slash commands ay may defer() agad + try/except
 """
 
 import os
@@ -42,7 +34,6 @@ class GuildConfig:
     raid_mode: bool = False
     freeze: bool = False
     panic: bool = False
-    lockdown: bool = False
     max_channel_actions: int = 3
     max_role_actions: int = 3
     max_webhook_actions: int = 3
@@ -281,7 +272,6 @@ async def ensure_guardian(guild: discord.Guild) -> Optional[discord.Role]:
     cfg = st.cfg
     role = guild.get_role(cfg.guardian_role_id) if cfg.guardian_role_id else None
     if role is None:
-        # Check kung may existing role na may pangalan
         role = discord.utils.get(guild.roles, name="ZESTO GUARDIAN")
         if role is None:
             try:
@@ -484,7 +474,7 @@ async def handle_action(guild: discord.Guild, actor: Optional[discord.abc.User],
 
 @bot.event
 async def on_ready():
-    log.info("ZESTO v6 online as %s", bot.user)
+    log.info("ZESTO v6.1 online as %s", bot.user)
     for g in bot.guilds:
         await ensure_guardian(g)
         await ensure_vault(g)
@@ -837,277 +827,376 @@ async def fetch_audit(guild: discord.Guild, after: float):
         pass
 
 # ---------------------------------------------------------- SLASH COMMANDS ---
+# LAHAT may defer() agad + try/except para walang "Application did not respond"
 
-@bot.tree.command(name="setup", description="Setup ZESTO sa server (log channel, guardian, vault)")
+@bot.tree.command(name="setup", description="Setup ZESTO sa server")
 @app_commands.describe(channel="Channel para sa logs (default: current)")
 async def setup_cmd(interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None):
-    guild = interaction.guild
-    if guild is None:
-        return await interaction.response.send_message("Server lang ito gumagana.", ephemeral=True)
-    if not interaction.user.guild_permissions.administrator:
-        return await interaction.response.send_message("Kailangan ng Administrator.", ephemeral=True)
-    cfg = get_state(guild).cfg
     await interaction.response.defer()
-    ch = channel or interaction.channel
-    cfg.log_channel_id = ch.id
-    await ensure_guardian(guild)
-    await ensure_vault(guild)
-    save_state(guild)
-    await interaction.followup.send(f"✅ Setup — logs sa {ch.mention}, GUARDIAN role + vault gumagana na.")
+    try:
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.followup.send("Server lang ito gumagana.", ephemeral=True)
+        if not interaction.user.guild_permissions.administrator:
+            return await interaction.followup.send("Kailangan ng Administrator.", ephemeral=True)
+        cfg = get_state(guild).cfg
+        ch = channel or interaction.channel
+        cfg.log_channel_id = ch.id
+        await ensure_guardian(guild)
+        await ensure_vault(guild)
+        save_state(guild)
+        await interaction.followup.send(f"✅ Setup — logs sa {ch.mention}, GUARDIAN role + vault gumagana na.")
+    except Exception as e:
+        log.exception("setup failed")
+        await interaction.followup.send(f"❌ Setup error: `{e}`")
 
 @bot.tree.command(name="status", description="ZESTO status ng server")
 async def status_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    st = get_state(guild)
-    cfg = st.cfg
-    embed = discord.Embed(title="🛡️ ZESTO v6 Status", color=0x3498DB)
-    embed.add_field(name="Raid mode", value="ON 🔒" if cfg.raid_mode else "off", inline=True)
-    embed.add_field(name="Freeze", value="ON ❄️" if cfg.freeze else "off", inline=True)
-    embed.add_field(name="Panic", value="ON 🚨" if cfg.panic else "off", inline=True)
-    embed.add_field(name="Auto-punish", value="ON" if cfg.auto_punish else "off", inline=True)
-    embed.add_field(name="Auto-snapshot", value="ON" if cfg.auto_snapshot else "off", inline=True)
-    embed.add_field(name="Log channel", value=f"<#{cfg.log_channel_id}>" if cfg.log_channel_id else "—", inline=True)
-    embed.add_field(name="Guardian role", value=f"<@&{cfg.guardian_role_id}>" if cfg.guardian_role_id else "—", inline=True)
-    embed.add_field(name="Whitelist", value=str(len(cfg.whitelist)) + " users", inline=True)
-    embed.add_field(name="Suspects", value=(
-        "\n".join(f"<@{uid}> — {d['actions']} actions" for uid, d in list(st.suspects.items())[-5:])
-        or "wala"), inline=False)
-    await interaction.response.send_message(embed=embed)
-
-@bot.tree.command(name="raid", description="Toggle raid mode (lockdown)")
-async def raid_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    cfg.raid_mode = not cfg.raid_mode
-    save_state(guild)
-    await interaction.response.send_message(f"🔒 Raid mode: {'ON — lockdown' if cfg.raid_mode else 'off'}.")
-
-@bot.tree.command(name="freeze", description="Toggle freeze — walang action maliban sa staff")
-async def freeze_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    cfg.freeze = not cfg.freeze
-    save_state(guild)
-    await interaction.response.send_message(f"❄️ Freeze: {'ON' if cfg.freeze else 'off'}.")
-
-@bot.tree.command(name="panic", description="Panic mode — full lockdown + undo lahat")
-async def panic_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    st = get_state(guild)
-    cfg = st.cfg
-    cfg.panic = True
-    save_state(guild)
     await interaction.response.defer()
-    for uid, d in list(st.suspects.items()):
-        member = guild.get_member(uid)
-        if member:
-            await quarantine(guild, member, cfg)
-            undone = await undo_attacker(guild, uid, d["since"], cfg)
-            if undone:
-                await log_event(guild, discord.Embed(
-                    title="♻️ PANIC UNDO", color=0x2ECC71,
-                    description="\n".join(f"- {u}" for u in undone[:25]),
-                    timestamp=discord.utils.utcnow()))
-    await interaction.followup.send("🚨 Panic done. `/panic_off` para bubuksan.")
+    try:
+        guild = interaction.guild
+        st = get_state(guild)
+        cfg = st.cfg
+        embed = discord.Embed(title="🛡️ ZESTO v6.1 Status", color=0x3498DB)
+        embed.add_field(name="Raid mode", value="ON 🔒" if cfg.raid_mode else "off", inline=True)
+        embed.add_field(name="Freeze", value="ON ❄️" if cfg.freeze else "off", inline=True)
+        embed.add_field(name="Panic", value="ON 🚨" if cfg.panic else "off", inline=True)
+        embed.add_field(name="Auto-punish", value="ON" if cfg.auto_punish else "off", inline=True)
+        embed.add_field(name="Auto-snapshot", value="ON" if cfg.auto_snapshot else "off", inline=True)
+        embed.add_field(name="Log channel", value=f"<#{cfg.log_channel_id}>" if cfg.log_channel_id else "—", inline=True)
+        embed.add_field(name="Guardian role", value=f"<@&{cfg.guardian_role_id}>" if cfg.guardian_role_id else "—", inline=True)
+        embed.add_field(name="Whitelist", value=str(len(cfg.whitelist)) + " users", inline=True)
+        embed.add_field(name="Suspects", value=(
+            "\n".join(f"<@{uid}> — {d['actions']} actions" for uid, d in list(st.suspects.items())[-5:])
+            or "wala"), inline=False)
+        await interaction.followup.send(embed=embed)
+    except Exception as e:
+        log.exception("status failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
+
+@bot.tree.command(name="raid", description="Toggle raid mode")
+async def raid_cmd(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        cfg.raid_mode = not cfg.raid_mode
+        save_state(guild)
+        await interaction.followup.send(f"🔒 Raid mode: {'ON — lockdown' if cfg.raid_mode else 'off'}.")
+    except Exception as e:
+        log.exception("raid failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
+
+@bot.tree.command(name="freeze", description="Toggle freeze")
+async def freeze_cmd(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        cfg.freeze = not cfg.freeze
+        save_state(guild)
+        await interaction.followup.send(f"❄️ Freeze: {'ON' if cfg.freeze else 'off'}.")
+    except Exception as e:
+        log.exception("freeze failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
+
+@bot.tree.command(name="panic", description="Panic mode")
+async def panic_cmd(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        st = get_state(guild)
+        cfg = st.cfg
+        cfg.panic = True
+        save_state(guild)
+        for uid, d in list(st.suspects.items()):
+            member = guild.get_member(uid)
+            if member:
+                await quarantine(guild, member, cfg)
+                undone = await undo_attacker(guild, uid, d["since"], cfg)
+                if undone:
+                    await log_event(guild, discord.Embed(
+                        title="♻️ PANIC UNDO", color=0x2ECC71,
+                        description="\n".join(f"- {u}" for u in undone[:25]),
+                        timestamp=discord.utils.utcnow()))
+        await interaction.followup.send("🚨 Panic done. `/panic_off` para bubuksan.")
+    except Exception as e:
+        log.exception("panic failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="panic_off", description="Off panic mode")
 async def panic_off_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    cfg.panic = False
-    save_state(guild)
-    await interaction.response.send_message("🚨 Panic mode OFF.")
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        cfg.panic = False
+        save_state(guild)
+        await interaction.followup.send("🚨 Panic mode OFF.")
+    except Exception as e:
+        log.exception("panic_off failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="autopunish", description="Toggle auto-punish")
 async def autopunish_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    cfg.auto_punish = not cfg.auto_punish
-    save_state(guild)
-    await interaction.response.send_message(f"Auto-punish: {'ON' if cfg.auto_punish else 'off'}.")
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        cfg.auto_punish = not cfg.auto_punish
+        save_state(guild)
+        await interaction.followup.send(f"Auto-punish: {'ON' if cfg.auto_punish else 'off'}.")
+    except Exception as e:
+        log.exception("autopunish failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="autosnapshot", description="Toggle auto-snapshot")
 async def autosnapshot_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    cfg.auto_snapshot = not cfg.auto_snapshot
-    save_state(guild)
-    await interaction.response.send_message(f"Auto-snapshot: {'ON' if cfg.auto_snapshot else 'off'}.")
-
-@bot.tree.command(name="backup", description="Backup server — save roles, channels, emojis")
-async def backup_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
     await interaction.response.defer()
-    data = await make_backup(guild)
-    await interaction.followup.send(f"💾 Backup saved: {data['channels']} channels, {data['roles']} roles, {data['emojis']} emojis.")
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        cfg.auto_snapshot = not cfg.auto_snapshot
+        save_state(guild)
+        await interaction.followup.send(f"Auto-snapshot: {'ON' if cfg.auto_snapshot else 'off'}.")
+    except Exception as e:
+        log.exception("autosnapshot failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
+
+@bot.tree.command(name="backup", description="Backup server")
+async def backup_cmd(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        data = await make_backup(guild)
+        await interaction.followup.send(f"💾 Backup saved: {data['channels']} channels, {data['roles']} roles, {data['emojis']} emojis.")
+    except Exception as e:
+        log.exception("backup failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="restore", description="Restore server mula sa backup")
 async def restore_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
     await interaction.response.defer()
-    await restore_backup(guild, interaction)
+    try:
+        guild = interaction.guild
+        await restore_backup(guild, interaction)
+    except Exception as e:
+        log.exception("restore failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="undoall", description="Undo lahat ng suspects")
 async def undoall_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    st = get_state(guild)
-    cfg = st.cfg
     await interaction.response.defer()
-    total = []
-    for uid, d in list(st.suspects.items()):
-        total += await undo_attacker(guild, uid, 0, cfg)
-    await interaction.followup.send("♻️ Undoall:\n" + ("\n".join(f"- {u}" for u in total[:25]) or "wala nang mababalik.") if total else "Walang na-undo.")
+    try:
+        guild = interaction.guild
+        st = get_state(guild)
+        cfg = st.cfg
+        total = []
+        for uid, d in list(st.suspects.items()):
+            total += await undo_attacker(guild, uid, 0, cfg)
+        await interaction.followup.send("♻️ Undoall:\n" + ("\n".join(f"- {u}" for u in total[:25]) or "wala nang mababalik.") if total else "Walang na-undo.")
+    except Exception as e:
+        log.exception("undoall failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="suspects", description="Listahan ng suspects")
 async def suspects_cmd(interaction: discord.Interaction):
-    st = get_state(interaction.guild)
-    lines = [f"<@{uid}> — {d['actions']} actions" for uid, d in st.suspects.items()]
-    await interaction.response.send_message("Suspects:\n" + ("\n".join(lines) or "wala") if lines else "Walang suspects.")
+    await interaction.response.defer()
+    try:
+        st = get_state(interaction.guild)
+        lines = [f"<@{uid}> — {d['actions']} actions" for uid, d in st.suspects.items()]
+        await interaction.followup.send("Suspects:\n" + ("\n".join(lines) or "wala") if lines else "Walang suspects.")
+    except Exception as e:
+        log.exception("suspects failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
-@bot.tree.command(name="vault", description="Ipakita ang ZESTO VAULT category")
+@bot.tree.command(name="vault", description="Ipakita ang ZESTO VAULT")
 async def vault_cmd(interaction: discord.Interaction):
-    cat = await ensure_vault(interaction.guild)
-    await interaction.response.send_message(f"🗄️ Vault: {cat.mention if cat else 'hindi nagawa'}")
+    await interaction.response.defer()
+    try:
+        cat = await ensure_vault(interaction.guild)
+        await interaction.followup.send(f"🗄️ Vault: {cat.mention if cat else 'hindi nagawa'}")
+    except Exception as e:
+        log.exception("vault failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="logs", description="Ipakita ang huling logs")
-@app_commands.describe(ltype="Type ng logs (optional)", n="Bilang ng logs (default 15)")
+@app_commands.describe(ltype="Type ng logs (optional)", n="Bilang ng logs")
 async def logs_cmd(interaction: discord.Interaction,
                    ltype: Optional[str] = None, n: Optional[int] = 15):
-    guild = interaction.guild
-    recs = LOGS.read(guild, ltype, n or 15)
-    if not recs:
-        return await interaction.response.send_message("Walang logs.")
-    lines = [f"`{time.strftime('%m-%d %H:%M:%S', time.localtime(r['t']))}` **{LOG_TYPES.get(r['type'], r['type'])}** — {r['title']}: {(r['desc'] or '')[:120]}" for r in recs[-15:]]
-    await interaction.response.send_message("**📜 Logs:**\n" + "\n".join(lines))
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        recs = LOGS.read(guild, ltype, n or 15)
+        if not recs:
+            return await interaction.followup.send("Walang logs.")
+        lines = [f"`{time.strftime('%m-%d %H:%M:%S', time.localtime(r['t']))}` **{LOG_TYPES.get(r['type'], r['type'])}** — {r['title']}: {(r['desc'] or '')[:120]}" for r in recs[-15:]]
+        await interaction.followup.send("**📜 Logs:**\n" + "\n".join(lines))
+    except Exception as e:
+        log.exception("logs failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="nukeattempts", description="Nuke attempt logs")
 async def nukeattempts_cmd(interaction: discord.Interaction):
-    guild = interaction.guild
-    recs = LOGS.read(guild, "nukeattempt", 20)
-    if not recs:
-        return await interaction.response.send_message("Walang nuke attempt logs.")
-    lines = [f"`{time.strftime('%m-%d %H:%M:%S', time.localtime(r['t']))}` — {r['title']}: {(r['desc'] or '')[:120]}" for r in recs[-15:]]
-    await interaction.response.send_message("**💥 Nuke attempts:**\n" + "\n".join(lines))
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        recs = LOGS.read(guild, "nukeattempt", 20)
+        if not recs:
+            return await interaction.followup.send("Walang nuke attempt logs.")
+        lines = [f"`{time.strftime('%m-%d %H:%M:%S', time.localtime(r['t']))}` — {r['title']}: {(r['desc'] or '')[:120]}" for r in recs[-15:]]
+        await interaction.followup.send("**💥 Nuke attempts:**\n" + "\n".join(lines))
+    except Exception as e:
+        log.exception("nukeattempts failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="logtypes", description="Lahat ng uri ng logs")
 async def logtypes_cmd(interaction: discord.Interaction):
-    await interaction.response.send_message("**Log types:** " + ", ".join(f"`{k}`" for k in LOG_TYPES))
+    await interaction.response.defer()
+    try:
+        await interaction.followup.send("**Log types:** " + ", ".join(f"`{k}`" for k in LOG_TYPES))
+    except Exception as e:
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="help", description="ZESTO help")
 async def help_cmd(interaction: discord.Interaction):
-    await interaction.response.send_message(
-        "**ZESTO v6 Commands**\n"
-        "`/setup` — setup log channel + guardian + vault\n"
-        "`/status` — status ng bot\n"
-        "`/raid` — toggle raid mode\n"
-        "`/freeze` — toggle freeze\n"
-        "`/panic` — full lockdown + undo\n"
-        "`/panic_off` — off panic\n"
-        "`/autopunish` — toggle auto-punish\n"
-        "`/autosnapshot` — toggle auto-snapshot\n"
-        "`/backup` — backup server\n"
-        "`/restore` — restore server\n"
-        "`/undoall` — undo lahat suspects\n"
-        "`/suspects` — list suspects\n"
-        "`/vault` — vault category\n"
-        "`/logs [type] [n]` — logs\n"
-        "`/nukeattempts` — nuke attempts\n"
-        "`/logtypes` — log types\n"
-        "`/quarantine @user` — quarantine user\n"
-        "`/unquarantine @user` — unquarantine user\n"
-        "`/whitelist @user` — add/remove whitelist\n"
-        "`/trust @role` — trusted role\n"
-        "`/undo @user` — undo user actions\n"
-        "`/purge @user [n]` — delete messages\n"
-        "`/clone #channel` — clone channel\n"
-        "`/ping` — latency\n"
-        "`/check @user` — check user\n"
-        "`/help` — ito"
-    )
+    await interaction.response.defer()
+    try:
+        await interaction.followup.send(
+            "**ZESTO v6.1 Commands**\n"
+            "`/setup` `/status` `/raid` `/freeze` `/panic` `/panic_off`\n"
+            "`/autopunish` `/autosnapshot` `/backup` `/restore`\n"
+            "`/undoall` `/suspects` `/vault` `/logs` `/nukeattempts`\n"
+            "`/logtypes` `/quarantine` `/unquarantine` `/whitelist`\n"
+            "`/trust` `/undo` `/purge` `/clone` `/ping` `/check` `/help`"
+        )
+    except Exception as e:
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="quarantine", description="Quarantine a user")
 @app_commands.describe(user="User to quarantine")
 async def quarantine_cmd(interaction: discord.Interaction, user: discord.Member):
-    cfg = get_state(interaction.guild).cfg
-    ok = await quarantine(interaction.guild, user, cfg)
-    await interaction.response.send_message("🔒 Quarantined." if ok else "Hindi kayang tanggalin roles.")
+    await interaction.response.defer()
+    try:
+        cfg = get_state(interaction.guild).cfg
+        ok = await quarantine(interaction.guild, user, cfg)
+        await interaction.followup.send("🔒 Quarantined." if ok else "Hindi kayang tanggalin roles.")
+    except Exception as e:
+        log.exception("quarantine failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="unquarantine", description="Unquarantine a user")
 @app_commands.describe(user="User to unquarantine")
 async def unquarantine_cmd(interaction: discord.Interaction, user: discord.Member):
-    st = get_state(interaction.guild)
-    st.suspects.pop(user.id, None)
-    await interaction.response.send_message(f"Removed {user.mention} sa suspects list.")
+    await interaction.response.defer()
+    try:
+        st = get_state(interaction.guild)
+        st.suspects.pop(user.id, None)
+        await interaction.followup.send(f"Removed {user.mention} sa suspects list.")
+    except Exception as e:
+        log.exception("unquarantine failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="whitelist", description="Add/remove user sa whitelist")
 @app_commands.describe(user="User to whitelist/unwhitelist")
 async def whitelist_cmd(interaction: discord.Interaction, user: discord.Member):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    if user.id in cfg.whitelist:
-        cfg.whitelist.remove(user.id)
-        await interaction.response.send_message(f"Removed {user.mention} sa whitelist.")
-    else:
-        cfg.whitelist.append(user.id)
-        await interaction.response.send_message(f"Added {user.mention} sa whitelist.")
-    save_state(guild)
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        if user.id in cfg.whitelist:
+            cfg.whitelist.remove(user.id)
+            await interaction.followup.send(f"Removed {user.mention} sa whitelist.")
+        else:
+            cfg.whitelist.append(user.id)
+            await interaction.followup.send(f"Added {user.mention} sa whitelist.")
+        save_state(guild)
+    except Exception as e:
+        log.exception("whitelist failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="trust", description="Set trusted/admin role")
 @app_commands.describe(role="Role na trusted")
 async def trust_cmd(interaction: discord.Interaction, role: discord.Role):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
-    cfg.admin_role_id = role.id
-    save_state(guild)
-    await interaction.response.send_message(f"Trusted role: {role.mention}.")
+    await interaction.response.defer()
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        cfg.admin_role_id = role.id
+        save_state(guild)
+        await interaction.followup.send(f"Trusted role: {role.mention}.")
+    except Exception as e:
+        log.exception("trust failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="undo", description="Undo actions of a user")
 @app_commands.describe(user="User to undo")
 async def undo_cmd(interaction: discord.Interaction, user: discord.Member):
-    guild = interaction.guild
-    cfg = get_state(guild).cfg
     await interaction.response.defer()
-    undone = await undo_attacker(guild, user.id, 0, cfg)
-    await interaction.followup.send("♻️ Undo:\n" + ("\n".join(f"- {u}" for u in undone[:25]) or "wala nang mababalik.") if undone else "Walang na-undo.")
+    try:
+        guild = interaction.guild
+        cfg = get_state(guild).cfg
+        undone = await undo_attacker(guild, user.id, 0, cfg)
+        await interaction.followup.send("♻️ Undo:\n" + ("\n".join(f"- {u}" for u in undone[:25]) or "wala nang mababalik.") if undone else "Walang na-undo.")
+    except Exception as e:
+        log.exception("undo failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="purge", description="Purge messages ng user")
-@app_commands.describe(user="User", n="Bilang ng messages (default 50)")
+@app_commands.describe(user="User", n="Bilang ng messages")
 async def purge_cmd(interaction: discord.Interaction,
                     user: discord.Member, n: Optional[int] = 50):
-    channel = interaction.channel
     await interaction.response.defer()
-    deleted = 0
-    async for m in channel.history(limit=n or 50):
-        if m.author.id == user.id:
-            try:
-                await m.delete()
-                deleted += 1
-            except discord.HTTPException:
-                pass
-    await interaction.followup.send(f"🧹 Tinanggal ang {deleted} messages ni {user.mention}.")
+    try:
+        channel = interaction.channel
+        deleted = 0
+        async for m in channel.history(limit=n or 50):
+            if m.author.id == user.id:
+                try:
+                    await m.delete()
+                    deleted += 1
+                except discord.HTTPException:
+                    pass
+        await interaction.followup.send(f"🧹 Tinanggal ang {deleted} messages ni {user.mention}.")
+    except Exception as e:
+        log.exception("purge failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="clone", description="Clone a channel")
 @app_commands.describe(channel="Channel to clone")
 async def clone_cmd(interaction: discord.Interaction, channel: discord.TextChannel):
     await interaction.response.defer()
-    await channel.clone(reason="ZESTO clone")
-    await interaction.followup.send(f"📋 Ginaya ang {channel.mention}.")
+    try:
+        await channel.clone(reason="ZESTO clone")
+        await interaction.followup.send(f"📋 Ginaya ang {channel.mention}.")
+    except Exception as e:
+        log.exception("clone failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="ping", description="Latency ng bot")
 async def ping_cmd(interaction: discord.Interaction):
-    await interaction.response.send_message(f"🏓 Pong! `{round(bot.latency * 1000)}ms`")
+    await interaction.response.defer()
+    try:
+        await interaction.followup.send(f"🏓 Pong! `{round(bot.latency * 1000)}ms`")
+    except Exception as e:
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 @bot.tree.command(name="check", description="Check user info")
 @app_commands.describe(user="User to check")
 async def check_cmd(interaction: discord.Interaction, user: discord.Member):
-    st = get_state(interaction.guild)
-    roles = [r.mention for r in user.roles if not r.is_default()]
-    embed = discord.Embed(title=f"🔍 Check: {user}", color=0x3498DB)
-    embed.add_field(name="ID", value=str(user.id), inline=True)
-    embed.add_field(name="Staff?", value="Yes" if is_staff(user, st.cfg) else "No", inline=True)
-    embed.add_field(name="Quarantined?", value="Yes" if user.id in st.suspects else "No", inline=True)
-    embed.add_field(name="Roles", value=", ".join(roles) or "wala", inline=False)
-    await interaction.response.send_message(embed=embed)
+    await interaction.response.defer()
+    try:
+        st = get_state(interaction.guild)
+        roles = [r.mention for r in user.roles if not r.is_default()]
+        embed = discord.Embed(title=f"🔍 Check: {user}", color=0x3498DB)
+        embed.add_field(name="ID", value=str(user.id), inline=True)
+        embed.add_field(name="Staff?", value="Yes" if is_staff(user, st.cfg) else "No", inline=True)
+        embed.add_field(name="Quarantined?", value="Yes" if user.id in st.suspects else "No", inline=True)
+        embed.add_field(name="Roles", value=", ".join(roles) or "wala", inline=False)
+        await interaction.followup.send(embed=embed)
+    except Exception as e:
+        log.exception("check failed")
+        await interaction.followup.send(f"❌ Error: `{e}`")
 
 # ---------------------------------------------------------- backup/restore ---
 
@@ -1131,11 +1220,7 @@ async def make_backup(guild: discord.Guild) -> dict:
         "stickers": [{"name": s.name, "url": str(s.url)} for s in guild.stickers],
     }
     json.dump(data, open(f"backup_{guild.id}.json", "w"), indent=2)
-    return {
-        "channels": len(data["channels"]),
-        "roles": len(data["roles"]),
-        "emojis": len(data["emojis"]),
-    }
+    return {"channels": len(data["channels"]), "roles": len(data["roles"]), "emojis": len(data["emojis"])}
 
 async def restore_backup(guild: discord.Guild, interaction: discord.Interaction):
     path = f"backup_{guild.id}.json"
