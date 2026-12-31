@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "deploy": {
+    "startCommand": "python \"Advanced-Anti-Nuke-Bot-discordpy(1).py\""
+  }
+}
